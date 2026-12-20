@@ -91,11 +91,19 @@ lib/
           sync_status.dart          # SyncStatus enum (synced, pending, failed)
         repositories/
           contacts_repository.dart  # Domain ContactsRepository interface & RemotePageResult
+        usecases/
+          create_contact_usecase.dart     # CreateContactUseCase
+          delete_contact_usecase.dart     # DeleteContactUseCase
+          get_contact_by_id_usecase.dart  # GetContactByIdUseCase & WatchContactByIdUseCase
+          get_contacts_usecase.dart       # WatchContactsUseCase & FetchContactsPageUseCase
+          search_contacts_usecase.dart    # SearchContactsUseCase
+          update_contact_usecase.dart     # UpdateContactUseCase
       presentation/
         providers/
-          contacts_notifier.dart    # Riverpod 3 Notifier (pagination, debounce, CRUD, errors)
-          contacts_providers.dart   # Granular selectors & contactDetailProvider
-          contacts_state.dart       # Immutable ContactsState & PaginationState
+          contacts_notifier.dart          # Riverpod 3 Notifier (pagination, debounce, CRUD, errors)
+          contacts_providers.dart         # Granular selectors & contactDetailProvider
+          contacts_state.dart             # Immutable ContactsState & PaginationState
+          contacts_usecase_providers.dart # Riverpod providers for contacts domain use cases
         screens/
           add_contact_screen.dart
           contact_detail_screen.dart
@@ -111,10 +119,11 @@ lib/
         sync_queue_local_datasource.dart  # Persistent SQLite queue with coalescing
         sync_worker.dart                  # Single-flight background sync worker
       domain/
+        sync_contacts_usecase.dart  # SyncContactsUseCase (processQueue & retryFailed)
         sync_operation.dart         # SyncOperation & SyncSummary entities
         sync_repository.dart        # Domain SyncRepository interface
       presentation/
-        sync_providers.dart         # Riverpod providers for queue, worker & summary stream
+        sync_providers.dart         # Riverpod providers for queue, worker, use case & summary
         sync_status_banner.dart     # Non-blocking sync status & retry banner
   shared/
     widgets/
@@ -122,6 +131,12 @@ lib/
       contact_avatar.dart           # Circular avatar with initials fallback
       sync_status_badge.dart        # Synced / Pending / Failed status pill
   main.dart                         # Minimal app entry point with ProviderScope
+test/
+  features/
+    contacts/
+      domain/
+        usecases/
+          contacts_usecases_test.dart # Unit tests for contacts & sync domain use cases
 ```
 
 ---
@@ -132,9 +147,10 @@ The project follows strict layered Clean Architecture with dependency injection 
 
 1. **Presentation Layer** (`screens/`, `widgets/`, `providers/`):
    - Widgets contain zero networking or SQLite logic.
+   - `ContactsNotifier`, `contactDetailProvider`, and `SyncStatusBanner` invoke pure-Dart domain use cases injected through Riverpod providers (`contacts_usecase_providers.dart` and `sync_providers.dart`).
    - `ContactsHomeScreen` and `ContactDetailScreen` observe `contactsProvider` and `contactDetailProvider(localId)`, which stream live updates directly from Drift SQLite.
-2. **Domain Layer** (`entities/`, `repositories/`):
-   - Pure Dart entities (`Contact`, `SyncStatus`, `SyncOperation`, `SyncSummary`) and repository contracts (`ContactsRepository`, `SyncRepository`) with no Flutter, Dio, or Drift dependencies.
+2. **Domain Layer** (`entities/`, `repositories/`, `usecases/`):
+   - Pure Dart entities (`Contact`, `SyncStatus`, `SyncOperation`, `SyncSummary`), repository contracts (`ContactsRepository`, `SyncRepository`), and use cases (`WatchContactsUseCase`, `FetchContactsPageUseCase`, `SearchContactsUseCase`, `GetContactByIdUseCase`, `WatchContactByIdUseCase`, `CreateContactUseCase`, `UpdateContactUseCase`, `DeleteContactUseCase`, `SyncContactsUseCase`) with no Flutter, Dio, or Drift dependencies.
 3. **Data Layer** (`datasources/`, `models/`, `repositories/`, `sync/data/`):
    - **Reads**: `watchContacts(query:)` and `watchContactById(localId)` return reactive Drift SQLite streams.
    - **Remote Sync-In**: `fetchRemotePage(limit:, skip:)` and `searchRemote(query)` fetch from DummyJSON and merge into SQLite inside a transaction (`upsertRemoteContacts`) without overwriting unsynced local changes or resurrecting soft-deleted contacts.
@@ -247,9 +263,10 @@ flutter test --coverage
 
 ## Test Suite & Actual Coverage Results
 
-All **78 unit and widget tests** run completely offline with mocked network dependencies (`Mocktail`) and in-memory/file-backed Drift SQLite databases:
+All **84 unit and widget tests** currently pass and run completely offline with mocked network dependencies (`Mocktail`) and in-memory/file-backed Drift SQLite databases:
 
 - **Unit Tests**:
+  - Domain use cases for contacts CRUD, pagination, search, detail lookup, and sync orchestration (`test/features/contacts/domain/usecases/contacts_usecases_test.dart`)
   - DTO parsing, null/missing field handling, malformed JSON (`user_dto_test.dart`)
   - Dio remote data source pagination, search, CRUD & error mapping (`contacts_remote_datasource_test.dart`)
   - Drift SQLite CRUD, pagination, local search, Unicode/long names/duplicate emails, merge preservation & close/reopen persistence (`contacts_local_datasource_test.dart`)
@@ -259,7 +276,7 @@ All **78 unit and widget tests** run completely offline with mocked network depe
 - **Widget Tests**:
   - Home screen, contact list, empty state, debounced search, Add/Edit form validation & duplicate-save prevention, Contact Details navigation, Delete confirmation dialog, `SyncStatusBanner`, `OfflineBanner`, inline vs full-screen errors, and small-screen (`320×568`) + `1.6×` text-scaling overflow checks (`widget_test.dart`, `contacts_screens_test.dart`, `contacts_edge_cases_test.dart`).
 
-### Measured Line Coverage (`flutter test --coverage`)
+### Measured Line Coverage (Phase 8 Baseline, `flutter test --coverage`)
 | Scope | Lines Hit / Total | Coverage |
 | :--- | :--- | :--- |
 | **Non-generated `lib/` code** | `1,516 / 1,808` | **83.8%** |
@@ -273,7 +290,10 @@ All **78 unit and widget tests** run completely offline with mocked network depe
 ## Known Limitations & Assumptions
 
 1. **DummyJSON Simulated Mutations**: `https://dummyjson.com` simulates `POST /users/add`, `PUT /users/{id}`, and `DELETE /users/{id}` without persisting changes server-side. All actual mutations are maintained authoritatively in local SQLite, and deleted remote-backed contacts remain soft-deleted (`is_deleted = true`) so subsequent `/users` refreshes never resurrect them.
-2. **Android Emulator Manual Testing Not Yet Completed**: No Android emulator was running during development (`flutter devices` detected desktop/web targets only, while AVD `Medium_Phone_D` was stopped). All automated unit, SQLite, sync, and widget tests pass via `flutter test`, and Android manifest configuration (`android:label="Contacts Manager"` and `INTERNET` permission) has been verified.
+2. **Partial Live Android Emulator Verification (`Medium_Phone_D`, Android 17 / API 37)**:
+   - Live verification on `Medium_Phone_D` (`Android 17 / API 37`) passed for the Home screen & contact list, Contact Details, debounced Search, Add Contact, Edit Contact, Delete Contact (confirmation + removal), and Offline mode with local SQLite persistence.
+   - No Flutter exceptions or layout (`RenderFlex`) overflows were detected in `adb logcat`.
+   - The live *offline-create → reconnect auto-sync* flow could not be fully verified on the emulator because the emulator encountered an Android ANR under CPU software rendering (`-gpu swiftshader_indirect`). The automated sync test suite (`sync_worker_test.dart`) covers and passes this workflow.
 3. **Connectivity Signal vs Reachability**: `connectivity_plus` reports network transport availability rather than guaranteed server reachability; actual request failures are handled by `SyncWorker` retry/backoff and repository error mapping.
 
 ---
@@ -291,9 +311,10 @@ All **78 unit and widget tests** run completely offline with mocked network depe
 - [x] Automatic sync on connectivity restoration, exponential backoff, retry limits, permanent failure handling, crash recovery, and operation coalescing
 - [x] Connectivity and per-contact / global sync status indicators
 - [x] Material 3 white-and-blue light & dark themes, responsive layouts
-- [x] 78 passing unit & widget tests (`83.8%` non-generated coverage, `82.7%` data/domain coverage)
+- [x] 84 passing unit & widget tests (including domain use-case tests; Phase 8 baseline coverage: `83.8%` non-generated, `82.7%` data/domain)
 - [x] `dart format .`, `flutter analyze`, and `flutter test` passing cleanly
 - [x] Comprehensive `README.md`
+- [x] Live Android emulator verification (`Medium_Phone_D`, Android 17 / API 37) for Home, Details, Search, Add, Edit, Delete, Offline local database access, and zero Flutter exceptions/overflows
 
 ### Incomplete / Pending Manual Verification
-- [ ] Live manual walkthrough on a running Android emulator or authorized physical Android device
+- [ ] Live manual verification of offline-create → reconnect auto-sync on a hardware-accelerated Android emulator or physical Android device (blocked on `Medium_Phone_D` by a software-rendering ANR; automated sync tests pass)

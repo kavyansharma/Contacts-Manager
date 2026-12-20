@@ -5,16 +5,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../core/network/connectivity_service.dart';
-import '../../data/repositories/contacts_repository_impl.dart';
 import '../../domain/entities/contact.dart';
 import '../../domain/entities/sync_status.dart';
-import '../../domain/repositories/contacts_repository.dart';
+import '../../domain/usecases/create_contact_usecase.dart';
+import '../../domain/usecases/delete_contact_usecase.dart';
+import '../../domain/usecases/get_contact_by_id_usecase.dart';
+import '../../domain/usecases/get_contacts_usecase.dart';
+import '../../domain/usecases/search_contacts_usecase.dart';
+import '../../domain/usecases/update_contact_usecase.dart';
 import 'contacts_state.dart';
+import 'contacts_usecase_providers.dart';
 
 /// Riverpod 3 [Notifier] managing the contacts list, search debounce,
 /// pagination, local CRUD actions, and error/loading states.
 ///
-/// The local SQLite database (via [ContactsRepository.watchContacts]) remains
+/// The local SQLite database (via [WatchContactsUseCase]) remains
 /// the single source of truth for [ContactsState.contacts].
 class ContactsNotifier extends Notifier<ContactsState> {
   StreamSubscription<List<Contact>>? _contactsSubscription;
@@ -24,7 +29,20 @@ class ContactsNotifier extends Notifier<ContactsState> {
   bool _isLoadingInitial = false;
   bool _disposed = false;
 
-  ContactsRepository get _repository => ref.read(contactsRepositoryProvider);
+  WatchContactsUseCase get _watchContacts =>
+      ref.read(watchContactsUseCaseProvider);
+  FetchContactsPageUseCase get _fetchContactsPage =>
+      ref.read(fetchContactsPageUseCaseProvider);
+  SearchContactsUseCase get _searchContacts =>
+      ref.read(searchContactsUseCaseProvider);
+  GetContactByIdUseCase get _getContactById =>
+      ref.read(getContactByIdUseCaseProvider);
+  CreateContactUseCase get _createContact =>
+      ref.read(createContactUseCaseProvider);
+  UpdateContactUseCase get _updateContact =>
+      ref.read(updateContactUseCaseProvider);
+  DeleteContactUseCase get _deleteContact =>
+      ref.read(deleteContactUseCaseProvider);
   ConnectivityService get _connectivity =>
       ref.read(connectivityServiceProvider);
 
@@ -34,8 +52,8 @@ class ContactsNotifier extends Notifier<ContactsState> {
     _isLoadingInitial = false;
     _searchRequestToken = 0;
 
-    // Ensure repository & connectivity dependencies are tracked by Riverpod.
-    ref.watch(contactsRepositoryProvider);
+    // Ensure use case & connectivity dependencies are tracked by Riverpod.
+    ref.watch(watchContactsUseCaseProvider);
     ref.watch(connectivityServiceProvider);
 
     ref.onDispose(_dispose);
@@ -56,28 +74,26 @@ class ContactsNotifier extends Notifier<ContactsState> {
 
   void _subscribeToLocalContacts(String query) {
     _contactsSubscription?.cancel();
-    _contactsSubscription = _repository
-        .watchContacts(query: query)
-        .listen(
-          (contacts) {
-            if (_disposed) return;
-            state = state.copyWith(
-              contacts: contacts,
-              // Once cached rows arrive, drop the initial loading spinner immediately.
-              isInitialLoading: contacts.isNotEmpty
-                  ? false
-                  : state.isInitialLoading,
-              clearError: contacts.isNotEmpty && state.error is CacheFailure,
-            );
-          },
-          onError: (Object error, StackTrace _) {
-            if (_disposed) return;
-            state = state.copyWith(
-              isInitialLoading: false,
-              error: failureFromException(error),
-            );
-          },
+    _contactsSubscription = _watchContacts(query: query).listen(
+      (contacts) {
+        if (_disposed) return;
+        state = state.copyWith(
+          contacts: contacts,
+          // Once cached rows arrive, drop the initial loading spinner immediately.
+          isInitialLoading: contacts.isNotEmpty
+              ? false
+              : state.isInitialLoading,
+          clearError: contacts.isNotEmpty && state.error is CacheFailure,
         );
+      },
+      onError: (Object error, StackTrace _) {
+        if (_disposed) return;
+        state = state.copyWith(
+          isInitialLoading: false,
+          error: failureFromException(error),
+        );
+      },
+    );
   }
 
   /// Loads the first remote page (limit: 20, skip: 0) into SQLite.
@@ -97,7 +113,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
         return;
       }
 
-      final page = await _repository.fetchRemotePage(
+      final page = await _fetchContactsPage(
         limit: AppConstants.defaultPageSize,
         skip: 0,
       );
@@ -149,7 +165,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
         return;
       }
 
-      final page = await _repository.fetchRemotePage(
+      final page = await _fetchContactsPage(
         limit: AppConstants.defaultPageSize,
         skip: state.nextSkip,
       );
@@ -194,11 +210,11 @@ class ContactsNotifier extends Notifier<ContactsState> {
       if (state.isSearchActive) {
         final query = state.searchQuery.trim();
         final token = ++_searchRequestToken;
-        await _repository.searchRemote(query);
+        await _searchContacts(query);
         if (_disposed || token != _searchRequestToken) return;
         state = state.copyWith(isRefreshing: false, clearError: true);
       } else {
-        final page = await _repository.fetchRemotePage(
+        final page = await _fetchContactsPage(
           limit: AppConstants.defaultPageSize,
           skip: 0,
         );
@@ -261,7 +277,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
     }
 
     try {
-      await _repository.searchRemote(query);
+      await _searchContacts(query);
       if (_disposed || token != _searchRequestToken) return;
       state = state.copyWith(isSearching: false, clearError: true);
     } catch (error) {
@@ -311,7 +327,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
         updatedAt: now,
       );
 
-      final saved = await _repository.createContact(contact);
+      final saved = await _createContact(contact);
       if (_disposed) return saved;
 
       state = state.copyWith(isSubmitting: false, clearError: true);
@@ -333,7 +349,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
 
     state = state.copyWith(isSubmitting: true, clearError: true);
     try {
-      final saved = await _repository.updateContact(contact);
+      final saved = await _updateContact(contact);
       if (_disposed) return saved;
 
       state = state.copyWith(isSubmitting: false, clearError: true);
@@ -355,7 +371,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
 
     state = state.copyWith(isSubmitting: true, clearError: true);
     try {
-      await _repository.deleteContact(localId);
+      await _deleteContact(localId);
       if (_disposed) return true;
 
       state = state.copyWith(isSubmitting: false, clearError: true);
@@ -374,7 +390,7 @@ class ContactsNotifier extends Notifier<ContactsState> {
   /// Retrieves a single contact by [localId] from SQLite (with remote fallback if missing).
   Future<Contact?> getContactById(String localId) async {
     try {
-      return await _repository.getContactById(localId);
+      return await _getContactById(localId);
     } catch (error) {
       if (!_disposed) {
         state = state.copyWith(error: failureFromException(error));

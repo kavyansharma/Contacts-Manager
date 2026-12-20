@@ -1,24 +1,25 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/failures.dart';
-import '../../data/repositories/contacts_repository_impl.dart';
 import '../../domain/entities/contact.dart';
 import 'contacts_notifier.dart';
 import 'contacts_state.dart';
+import 'contacts_usecase_providers.dart';
 
 export '../../../../core/network/connectivity_providers.dart';
 export '../../data/repositories/contacts_repository_impl.dart'
     show contactsRepositoryProvider;
 export 'contacts_notifier.dart';
 export 'contacts_state.dart';
+export 'contacts_usecase_providers.dart';
 
 /// Watches a single contact from SQLite by its [localId].
 final contactDetailProvider = StreamProvider.family<Contact?, String>((
   ref,
   localId,
 ) {
-  final repository = ref.watch(contactsRepositoryProvider);
-  return repository.watchContactById(localId);
+  final watchContactById = ref.watch(watchContactByIdUseCaseProvider);
+  return watchContactById(localId);
 });
 
 /// Selects only the active search query string to minimize widget rebuilds.

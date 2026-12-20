@@ -6,6 +6,7 @@ import '../../contacts/data/datasources/local/contacts_local_datasource.dart';
 import '../../contacts/data/datasources/remote/contacts_remote_datasource.dart';
 import '../data/sync_queue_local_datasource.dart';
 import '../data/sync_worker.dart';
+import '../domain/sync_contacts_usecase.dart';
 import '../domain/sync_operation.dart';
 import '../domain/sync_repository.dart';
 
@@ -34,6 +35,11 @@ final syncRepositoryProvider = Provider<SyncRepository>((ref) {
 
   ref.onDispose(worker.dispose);
   return worker;
+});
+
+/// Riverpod provider exposing [SyncContactsUseCase].
+final syncContactsUseCaseProvider = Provider<SyncContactsUseCase>((ref) {
+  return SyncContactsUseCase(ref.watch(syncRepositoryProvider));
 });
 
 /// Reactive [SyncSummary] stream exposing pending/failed counts and sync activity.

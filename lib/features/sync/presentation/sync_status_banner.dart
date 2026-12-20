@@ -81,9 +81,7 @@ class SyncStatusBanner extends ConsumerWidget {
               TextButton(
                 key: const Key('retry_failed_sync_button'),
                 onPressed: isOnline
-                    ? () => ref
-                          .read(syncRepositoryProvider)
-                          .retryFailedOperations()
+                    ? () => ref.read(syncContactsUseCaseProvider).retryFailed()
                     : null,
                 child: const Text('Retry'),
               ),
@@ -118,8 +116,7 @@ class SyncStatusBanner extends ConsumerWidget {
             if (isOnline)
               TextButton(
                 key: const Key('sync_now_button'),
-                onPressed: () =>
-                    ref.read(syncRepositoryProvider).processQueue(),
+                onPressed: () => ref.read(syncContactsUseCaseProvider)(),
                 child: const Text('Sync Now'),
               ),
           ],
